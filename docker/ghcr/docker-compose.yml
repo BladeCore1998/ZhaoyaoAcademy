@@ -8,7 +8,7 @@ services:
   # 一次性迁移服务：等待 DATABASE_URL 指向的数据库就绪并执行 drizzle 迁移，
   # 成功后容器自动退出（Exited (0)），不会常驻；迁移失败时前端不会启动。
   academy-migrate:
-    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-front-migrator:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
+    image: "${IMAGE_PREFIX:-ghcr.io/bladecore1998/zhaoyaoacademy}/academy-front-migrator:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
     environment:
       DATABASE_URL: ${DATABASE_URL:?请先在 .env 中设置 DATABASE_URL}
       TZ: Asia/Shanghai
@@ -28,7 +28,7 @@ services:
     restart: "no"
 
   academy-front:
-    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-front:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
+    image: "${IMAGE_PREFIX:-ghcr.io/bladecore1998/zhaoyaoacademy}/academy-front:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
     environment:
       DATABASE_URL: ${DATABASE_URL:?请先在 .env 中设置 DATABASE_URL}
       REDIS_URL: ${REDIS_URL:?请先在 .env 中设置 REDIS_URL}
@@ -50,7 +50,7 @@ services:
     restart: unless-stopped
 
   academy-py:
-    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-py:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
+    image: "${IMAGE_PREFIX:-ghcr.io/bladecore1998/zhaoyaoacademy}/academy-py:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
     environment:
       TZ: Asia/Shanghai
       ACADEMY_ENV: prod

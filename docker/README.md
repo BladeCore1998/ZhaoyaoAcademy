@@ -113,6 +113,8 @@ docker compose -f docker/common/docker-compose.yml down -v
 部署配置通过同目录 `.env` 覆盖，变量清单见 `docker/ghcr/.env.example`。至少修改：
 
 - `IMAGE_TAG`：Actions 产出的镜像标签。
+- `IMAGE_PREFIX`（可选）：镜像仓库前缀，默认 `ghcr.io/bladecore1998/zhaoyaoacademy`；
+  使用国内仓库时填写，见下文「国内服务器加速拉取」。
 - `BETTER_AUTH_SECRET`：随机的生产密钥。
 - `DATABASE_URL`：MySQL 连接地址，如 `mysql://user:pass@host:3306/academy`。
 - `REDIS_URL`：Redis 连接地址，如 `redis://host:6379`。
@@ -171,6 +173,50 @@ echo "<PAT>" | docker login ghcr.io -u <github-username> --password-stdin
 ```
 
 Workflow 推送镜像使用内置的 `GITHUB_TOKEN`，不需要额外配置 Secret。
+
+### 国内服务器加速拉取
+
+Docker 的 `registry-mirrors` 只对 Docker Hub（`docker.io`）生效，不能加速 `ghcr.io`。
+国内服务器分两类处理：
+
+**应用镜像（ghcr.io）**
+
+让工作流额外推送到国内仓库，服务器从国内仓库拉取：
+
+1. 在腾讯云 TCR 个人版或阿里云 ACR 个人版创建命名空间，页面会提供登录用户名和密码。
+   腾讯云 TCR 个人版（广州）示例：
+   - 访问域名：`ccr.ccs.tencentyun.com`
+   - 命名空间：`zhaoyao`
+   - 需提前创建仓库：`academy-front`、`academy-front-migrator`、`academy-py`
+   - 登录用户名是腾讯云账号 ID，密码是「访问凭证」页设置的实例密码
+2. 仓库 Settings → Secrets and variables → Actions：
+   - Variables：`EXTRA_REGISTRY`（如 `ccr.ccs.tencentyun.com` 或 `registry.cn-hangzhou.aliyuncs.com`）
+     和 `EXTRA_NAMESPACE`（你的命名空间）；
+   - Secrets：`EXTRA_REGISTRY_USERNAME`、`EXTRA_REGISTRY_PASSWORD`。
+3. 下一次构建会同时推送 GHCR 和国内仓库，标签一致。
+4. 服务器 `.env` 增加 `IMAGE_PREFIX=ccr.ccs.tencentyun.com/<命名空间>`，重新 `pull`、`up -d`。
+   GHCR 始终保留，作为 GitHub 侧源。
+
+凭据只存放在 GitHub Actions Secrets，不要写进仓库或 `.env`。建议使用只对目标命名空间有
+推送权限的专用账号或实例密码，镜像仓库保持私有。Secrets 保存后不可回读，日志中会自动打码；
+但拥有主分支写权限的人可以修改工作流读取 Secret，因此分支保护和最小权限同样重要。
+
+**Docker Hub 镜像（MySQL、Redis、RustFS）**
+
+在服务器 `/etc/docker/daemon.json` 配置镜像加速，腾讯云 CVM 可用
+`https://mirror.ccs.tencentyun.com`：
+
+```json
+{
+  "registry-mirrors": ["https://mirror.ccs.tencentyun.com"]
+}
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart docker
+docker info | grep -A2 "Registry Mirrors"
+```
 
 ## 国内依赖源
 
