@@ -1,77 +1,16 @@
-# 生产部署入口：镜像由 GitHub Actions 构建并推送到 GHCR，这里只拉取、不构建。
-# 文件是自包含的，可直接粘贴到 1Panel、宝塔、Portainer 的 Compose 编排中。
-# 公共服务的镜像版本须与 docker/common/docker-compose.yml 保持一致。
-# 首次部署复制同目录 .env.example 为 .env（面板中则在环境变量页填写同名变量），
-# 至少设置 IMAGE_TAG 和 BETTER_AUTH_SECRET。
+# 生产部署编排：只包含三个应用服务，镜像由 GitHub Actions 构建并推送到 GHCR。
+# MySQL、Redis、RustFS 不在这里创建，通过 .env 里的连接地址使用已有实例。
+# 首次部署复制同目录 .env.example 为 .env，至少设置 IMAGE_TAG、连接地址和密钥。
+# 升级：修改 .env 中的 IMAGE_TAG，然后执行 docker compose pull 与 up -d --remove-orphans。
 name: zhaoyao-academy
 
 services:
-  mysql:
-    image: mysql:8.4.6
-    environment:
-      MYSQL_DATABASE: ${MYSQL_DATABASE:-academy}
-      MYSQL_USER: ${MYSQL_USER:-academy}
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-academy}
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root-academy}
-      TZ: Asia/Shanghai
-    ports:
-      # 仅本机可连，方便服务器上执行迁移；不直接暴露到公网。
-      - "127.0.0.1:${MYSQL_PORT:-3306}:3306"
-    volumes:
-      - mysql-data:/var/lib/mysql
-    networks:
-      - academy-net
-    healthcheck:
-      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -u"$$MYSQL_USER" -p"$$MYSQL_PASSWORD"']
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    restart: unless-stopped
-
-  redis:
-    image: redis:7.4.1-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    ports:
-      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis-data:/data
-    networks:
-      - academy-net
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 20
-    restart: unless-stopped
-
-  rustfs:
-    image: rustfs/rustfs:1.0.5
-    environment:
-      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-academy}
-      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-academy-secret}
-      RUSTFS_VOLUMES: /data
-      RUSTFS_ADDRESS: ":9000"
-      RUSTFS_CONSOLE_ADDRESS: ":9001"
-      RUSTFS_CONSOLE_ENABLE: "true"
-      TZ: Asia/Shanghai
-    ports:
-      - "127.0.0.1:${RUSTFS_PORT:-9000}:9000"
-      - "127.0.0.1:${RUSTFS_CONSOLE_PORT:-9001}:9001"
-    volumes:
-      - rustfs-data:/data
-    networks:
-      - academy-net
-    restart: unless-stopped
-
-  # 手动迁移入口，不随 `up` 启动：
-  # docker compose run --rm academy-migrate
+  # 一次性迁移服务：等待 DATABASE_URL 指向的数据库就绪并执行 drizzle 迁移，
+  # 成功后容器自动退出（Exited (0)），不会常驻；迁移失败时前端不会启动。
   academy-migrate:
-    profiles:
-      - migrate
-    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-front-migrator:${IMAGE_TAG:?请先在环境变量中设置 IMAGE_TAG}"
+    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-front-migrator:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
     environment:
-      # 修改 MYSQL_USER / MYSQL_PASSWORD 时，须同步修改 DATABASE_URL。
-      DATABASE_URL: ${DATABASE_URL:-mysql://academy:academy@mysql:3306/academy}
+      DATABASE_URL: ${DATABASE_URL:?请先在 .env 中设置 DATABASE_URL}
       TZ: Asia/Shanghai
     command:
       - sh
@@ -83,57 +22,38 @@ services:
         socket.on("connect",()=>{socket.end(); process.exit(0)}).on("error",()=>{socket.destroy();
         if(Date.now()>deadline) process.exit(1); setTimeout(wait,2000)})})()'
         && pnpm db:migrate
-    depends_on:
-      mysql:
-        condition: service_healthy
-    networks:
-      - academy-net
+    extra_hosts:
+      # 依赖服务运行在宿主机（或宿主机 Docker）时，可用 host.docker.internal 访问。
+      - "host.docker.internal:host-gateway"
     restart: "no"
 
   academy-front:
-    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-front:${IMAGE_TAG:?请先在环境变量中设置 IMAGE_TAG}"
+    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-front:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
     environment:
-      # 修改 MYSQL_USER / MYSQL_PASSWORD 时，须同步修改 DATABASE_URL。
-      DATABASE_URL: ${DATABASE_URL:-mysql://academy:academy@mysql:3306/academy}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
-      RUSTFS_ENDPOINT: ${RUSTFS_ENDPOINT:-http://rustfs:9000}
-      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:-academy}
-      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:-academy-secret}
+      DATABASE_URL: ${DATABASE_URL:?请先在 .env 中设置 DATABASE_URL}
+      REDIS_URL: ${REDIS_URL:?请先在 .env 中设置 REDIS_URL}
+      RUSTFS_ENDPOINT: ${RUSTFS_ENDPOINT:?请先在 .env 中设置 RUSTFS_ENDPOINT}
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY:?请先在 .env 中设置 RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY:?请先在 .env 中设置 RUSTFS_SECRET_KEY}
       RUSTFS_BUCKET: ${RUSTFS_BUCKET:-zhaoyao-academy}
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?请设置 BETTER_AUTH_SECRET}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?请先在 .env 中设置 BETTER_AUTH_SECRET}
       HOSTNAME: 0.0.0.0
       TZ: Asia/Shanghai
     ports:
       - "${FRONT_PORT:-3000}:3000"
     depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    networks:
-      - academy-net
+      academy-migrate:
+        condition: service_completed_successfully
+    extra_hosts:
+      # 依赖服务运行在宿主机（或宿主机 Docker）时，可用 host.docker.internal 访问。
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   academy-py:
-    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-py:${IMAGE_TAG:?请先在环境变量中设置 IMAGE_TAG}"
+    image: "ghcr.io/bladecore1998/zhaoyaoacademy/academy-py:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
     environment:
       TZ: Asia/Shanghai
       ACADEMY_ENV: prod
     ports:
       - "${PY_PORT:-8000}:8000"
-    networks:
-      - academy-net
     restart: unless-stopped
-
-networks:
-  academy-net:
-    name: zhaoyao-academy-net
-    driver: bridge
-
-volumes:
-  mysql-data:
-    name: zhaoyao-academy-mysql-data
-  redis-data:
-    name: zhaoyao-academy-redis-data
-  rustfs-data:
-    name: zhaoyao-academy-rustfs-data

@@ -119,8 +119,9 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.scope }}
           cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
 
-  # 冒烟测试：从 GHCR 拉取刚推送的三个镜像，启动完整 Compose 栈，
-  # 执行迁移并检查健康接口。全部在 GitHub 托管的 runner 上完成，本地无需 Docker。
+  # 冒烟测试：用 docker/common 启动 MySQL/Redis/RustFS，再从 GHCR 拉取应用镜像，
+  # 通过 host.docker.internal 连接依赖，执行迁移并检查健康接口。
+  # 全部在 GitHub 托管的 runner 上完成，本地无需 Docker。
   smoke-test:
     name: smoke-test
     needs:
@@ -130,6 +131,11 @@ jobs:
     env:
       IMAGE_TAG: ${{ needs.meta.outputs.tag }}
       BETTER_AUTH_SECRET: smoke-test-secret-at-least-32-characters-long
+      DATABASE_URL: mysql://academy:academy@host.docker.internal:3306/academy
+      REDIS_URL: redis://host.docker.internal:6379
+      RUSTFS_ENDPOINT: http://host.docker.internal:9000
+      RUSTFS_ACCESS_KEY: academy
+      RUSTFS_SECRET_KEY: academy-secret
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
@@ -141,14 +147,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: 启动依赖并执行迁移
-        run: |
-          docker compose -f docker/ghcr/docker-compose.yml up -d mysql redis rustfs
-          docker compose -f docker/ghcr/docker-compose.yml run --rm academy-migrate
+      - name: 启动依赖服务
+        run: docker compose -f docker/common/docker-compose.yml up -d
 
-      - name: 启动应用并检查健康状态
+      - name: 启动应用（自动执行迁移）
+        run: docker compose -f docker/ghcr/docker-compose.yml up -d
+
+      - name: 检查健康状态
         run: |
-          docker compose -f docker/ghcr/docker-compose.yml up -d academy-front academy-py
           for attempt in $(seq 1 30); do
             if curl -fsS -o /dev/null http://127.0.0.1:3000/api/health \
               && curl -fsS -o /dev/null http://127.0.0.1:8000/api/v1/health; then
@@ -159,10 +165,17 @@ jobs:
             sleep 2
           done
           echo "health check failed" >&2
+          exit 1
+
+      - name: 输出失败日志
+        if: failure()
+        run: |
+          docker compose -f docker/common/docker-compose.yml ps
           docker compose -f docker/ghcr/docker-compose.yml ps
           docker compose -f docker/ghcr/docker-compose.yml logs --tail=200
-          exit 1
 
       - name: 清理
         if: always()
-        run: docker compose -f docker/ghcr/docker-compose.yml down -v
+        run: |
+          docker compose -f docker/ghcr/docker-compose.yml down -v
+          docker compose -f docker/common/docker-compose.yml down -v

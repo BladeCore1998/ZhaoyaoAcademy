@@ -14,7 +14,7 @@ docker/
 │   ├── docker-compose.yml    # academy-py
 │   └── .env.example          # Python 服务宿主机端口
 └── ghcr/
-    ├── docker-compose.yml    # 生产部署：只拉取 GitHub Actions 产出的镜像
+    ├── docker-compose.yml    # 应用编排：连接外部依赖并自动迁移
     └── .env.example          # 镜像标签、端口、认证和服务连接
 ```
 
@@ -96,8 +96,9 @@ docker compose -f docker/common/docker-compose.yml down -v
 ### 冒烟测试
 
 三个镜像推送完成后，工作流会自动运行 `smoke-test` job：在 GitHub 托管的 Ubuntu runner 上
-拉取刚推送的镜像，启动 `docker/ghcr/docker-compose.yml` 的完整栈（MySQL、Redis、RustFS），
-执行 `academy-migrate`，再检查两个应用的健康接口和首页。全部通过即说明镜像可以直接部署。
+先用 `docker/common/docker-compose.yml` 启动 MySQL、Redis、RustFS，再拉取刚推送的镜像启动
+`docker/ghcr/docker-compose.yml`，通过 `host.docker.internal` 连接依赖，自动执行迁移并检查
+两个应用的健康接口和首页。全部通过即说明镜像可以直接部署。
 
 - 每次推送 `main` 或 `v*` 标签都会执行，不需要本地安装 Docker。
 - 想在合并前先验证：Actions → Build and Publish Images → Run workflow，选择对应分支。
@@ -105,19 +106,21 @@ docker compose -f docker/common/docker-compose.yml down -v
 
 ### 服务器部署（Docker 面板）
 
-`docker/ghcr/docker-compose.yml` 是自包含的生产编排：MySQL、Redis、RustFS 和两个应用都在同一个文件里，
-使用固定项目名 `zhaoyao-academy` 和固定卷名。可直接粘贴到 1Panel、宝塔或 Portainer 的 Compose 编排中，
-服务器只拉取镜像，不再本地构建。公共服务版本须与 `docker/common/docker-compose.yml` 保持一致。
+`docker/ghcr/docker-compose.yml` 只包含三个应用服务，MySQL、Redis、RustFS 不在编排中创建，
+通过 `.env` 里的连接地址使用已有实例。使用固定项目名 `zhaoyao-academy`，可直接粘贴到
+1Panel、宝塔或 Portainer 的 Compose 编排中，服务器只拉取镜像，不再本地构建。
 
-部署配置通过环境变量覆盖，变量清单见 `docker/ghcr/.env.example`。至少设置：
+部署配置通过同目录 `.env` 覆盖，变量清单见 `docker/ghcr/.env.example`。至少修改：
 
 - `IMAGE_TAG`：Actions 产出的镜像标签。
 - `BETTER_AUTH_SECRET`：随机的生产密钥。
-- `MYSQL_PASSWORD` / `MYSQL_ROOT_PASSWORD`：生产数据库密码，修改后同步 `DATABASE_URL`。
-- `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY`：对象存储密钥。
+- `DATABASE_URL`：MySQL 连接地址，如 `mysql://user:pass@host:3306/academy`。
+- `REDIS_URL`：Redis 连接地址，如 `redis://host:6379`。
+- `RUSTFS_ENDPOINT`、`RUSTFS_ACCESS_KEY`、`RUSTFS_SECRET_KEY`：对象存储地址与密钥。
 
-使用外部 MySQL、Redis 或 RustFS 时，删除对应服务，并把 `DATABASE_URL`、`REDIS_URL`、
-`RUSTFS_ENDPOINT` 改为外部地址。
+依赖服务在宿主机或宿主机 Docker 中时，用 `host.docker.internal` 访问（编排已配置
+`host-gateway`）；也可以填域名或内网 IP。密码含 `@ : /` 等字符时须做 URL 编码。
+注意依赖端口需要能被容器访问，不能只绑定依赖所在宿主机的 `127.0.0.1`。
 
 命令行方式（面板中等价于在环境变量页填写同名变量）：
 
@@ -126,36 +129,35 @@ Copy-Item docker/ghcr/.env.example docker/ghcr/.env
 docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml up -d
 ```
 
-首次上线时先启动公共服务并执行迁移，再启动应用：
+`up -d` 会按顺序启动：先执行 `academy-migrate` 并等待数据库就绪，迁移成功退出后
+才开始启动 `academy-front`。迁移失败时前端不会启动，避免新代码跑在旧表结构上。
 
-```powershell
-docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml up -d mysql redis rustfs
-# 执行数据库迁移（见下文）
-docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml up -d
-```
-
-默认端口：前端 3000、Python 8000 对宿主机开放；MySQL、Redis、RustFS 只绑定 `127.0.0.1`。
-用面板的反向代理把域名指向 3000 并配置 HTTPS 即可。
+默认端口：前端 3000、Python 8000 对宿主机开放。用面板的反向代理把域名指向 3000
+并配置 HTTPS 即可。
 
 ### 数据库迁移
 
-迁移由单独的 `academy-front-migrator` 镜像提供，服务放在 `migrate` profile 下，不随 `up` 启动。
-表结构有变更时执行：
+迁移由单独的 `academy-front-migrator` 镜像提供，作为一次性服务随 `up -d` 自动执行：
+容器等待 `DATABASE_URL` 指向的数据库就绪、执行 drizzle 迁移，成功后自动退出
+（状态为 `Exited (0)`），不会常驻。迁移是幂等的，没有新迁移时重复执行是安全的。
+
+需要单独重跑迁移时：
 
 ```powershell
 docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml run --rm academy-migrate
 ```
 
-首次上线和每次新增迁移后都要先执行迁移，再启动新版本前端。迁移是幂等的，没有新迁移时重复执行是安全的。
-
 ### 更新版本
 
-只修改环境变量中的 `IMAGE_TAG`，重新拉取并启动：
+只修改 `.env` 中的 `IMAGE_TAG`，然后拉取并重建：
 
 ```powershell
 docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml pull
-docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml up -d
+docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml up -d --remove-orphans
 ```
+
+`up -d` 会检测到镜像标签变化并重建三个应用容器，旧版本容器在重建时自动停止并删除；
+`--remove-orphans` 同时清理已经从编排中删除的旧服务容器。迁移服务会在重建后自动再跑一次。
 
 `IMAGE_TAG` 没有默认值，未填写时 Compose 会直接报错，避免误用移动标签。
 
