@@ -5,8 +5,9 @@ name: Build and Publish Images
 # - academy-front-migrator  数据库迁移镜像（migrator 阶段）
 # - academy-py              FastAPI 服务镜像
 #
-# 标签规则：每次构建生成不可变的 sha-<7位提交号>；推送 v* 版本标签时额外生成
-# vX.Y.Z 与 X.Y.Z。按项目规约不生成 latest。
+# 标签规则：每次构建生成东八区时间戳 <YYYYMMDDHHMMSS>（项目统一使用 Asia/Shanghai）
+# 和不可变的 sha-<7位提交号>；推送 v* 版本标签时额外生成 vX.Y.Z 与 X.Y.Z。
+# 按项目规约不生成 latest。
 
 on:
   push:
@@ -40,8 +41,20 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # 统一生成一次标签，所有构建任务和冒烟测试共用，避免各自取时间导致标签不一致。
+  meta:
+    name: meta
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - name: 生成东八区时间戳标签
+        id: tag
+        run: echo "tag=$(TZ=Asia/Shanghai date '+%Y%m%d%H%M%S')" >> "$GITHUB_OUTPUT"
+
   publish:
     name: ${{ matrix.image }}
+    needs: meta
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -88,6 +101,7 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.image }}
           tags: |
+            type=raw,value=${{ needs.meta.outputs.tag }}
             type=sha,format=short,prefix=sha-
             type=ref,event=tag
             type=semver,pattern={{version}}
@@ -109,16 +123,16 @@ jobs:
   # 执行迁移并检查健康接口。全部在 GitHub 托管的 runner 上完成，本地无需 Docker。
   smoke-test:
     name: smoke-test
-    needs: publish
+    needs:
+      - meta
+      - publish
     runs-on: ubuntu-latest
+    env:
+      IMAGE_TAG: ${{ needs.meta.outputs.tag }}
+      BETTER_AUTH_SECRET: smoke-test-secret-at-least-32-characters-long
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
-
-      - name: 生成测试环境变量
-        run: |
-          echo "IMAGE_TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-          echo "BETTER_AUTH_SECRET=smoke-test-secret-at-least-32-characters-long" >> "$GITHUB_ENV"
 
       - name: 登录 GHCR
         uses: docker/login-action@v3

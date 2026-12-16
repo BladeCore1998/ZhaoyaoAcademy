@@ -86,7 +86,8 @@ docker compose -f docker/common/docker-compose.yml down -v
 
 镜像地址对应本仓库 `BladeCore1998/ZhaoyaoAcademy`，不需要额外配置。镜像标签：
 
-- 每次构建：`sha-<7位提交号>`，内容不可变，推荐生产部署使用。
+- 每次构建：东八区时间戳 `YYYYMMDDHHMMSS`（如 `20261216200130`）和 `sha-<7位提交号>`；
+  时间戳便于对照部署时间，`sha-` 便于对照提交，两者内容一致，任选其一部署。
 - 推送 `v*` 标签：额外生成 `vX.Y.Z` 与 `X.Y.Z`。
 - 按项目规约不生成 `latest`。
 
