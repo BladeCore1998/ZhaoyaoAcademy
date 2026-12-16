@@ -2,6 +2,11 @@
 
 `deploy/scripts/` 保存平台构建脚本的仓库版本。平台可以直接复制脚本内容到构建任务中，也可以在服务器上执行脚本文件。脚本不包含真实密钥，生产环境的 `.env` 文件应由平台密钥管理或服务器上的独立文件提供。
 
+如果希望由 GitHub Actions 构建镜像、服务器只拉取不构建，使用
+[`docker/ghcr/`](../docker/ghcr/) 的 Compose 方案，见
+[Docker 部署的 GHCR 章节](../docker/README.md#github-actions-打包ghcr)。本目录脚本仍然适用于
+需要在平台或服务器本地构建的场景。
+
 ## 文件用途
 
 ```text

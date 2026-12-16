@@ -1,0 +1,154 @@
+name: Build and Publish Images
+
+# 在 GitHub 上构建三个镜像并推送到 GHCR：
+# - academy-front           前端 Next.js 运行镜像（runner 阶段）
+# - academy-front-migrator  数据库迁移镜像（migrator 阶段）
+# - academy-py              FastAPI 服务镜像
+#
+# 标签规则：每次构建生成不可变的 sha-<7位提交号>；推送 v* 版本标签时额外生成
+# vX.Y.Z 与 X.Y.Z。按项目规约不生成 latest。
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "academy-front/**"
+      - "academy-py/**"
+      - ".github/workflows/docker-publish.yml"
+  tags:
+    - "v*"
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: 构建目标平台
+        type: choice
+        default: linux/amd64
+        options:
+          - linux/amd64
+          - linux/amd64,linux/arm64
+
+concurrency:
+  group: docker-publish-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  publish:
+    name: ${{ matrix.image }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: academy-front
+            context: ./academy-front
+            dockerfile: ./academy-front/Dockerfile
+            target: runner
+            scope: academy-front
+          - image: academy-front-migrator
+            context: ./academy-front
+            dockerfile: ./academy-front/Dockerfile
+            target: migrator
+            scope: academy-front-migrator
+          - image: academy-py
+            context: ./academy-py
+            dockerfile: ./academy-py/Dockerfile
+            target: ""
+            scope: academy-py
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 生成小写镜像命名空间
+        run: echo "IMAGE_NAMESPACE=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: 准备 QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: 准备 Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 生成镜像标签
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/${{ matrix.image }}
+          tags: |
+            type=sha,format=short,prefix=sha-
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+
+      - name: 构建并推送
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          target: ${{ matrix.target }}
+          platforms: ${{ inputs.platforms || 'linux/amd64' }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.scope }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.scope }}
+
+  # 冒烟测试：从 GHCR 拉取刚推送的三个镜像，启动完整 Compose 栈，
+  # 执行迁移并检查健康接口。全部在 GitHub 托管的 runner 上完成，本地无需 Docker。
+  smoke-test:
+    name: smoke-test
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 生成测试环境变量
+        run: |
+          echo "IMAGE_TAG=sha-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "BETTER_AUTH_SECRET=smoke-test-secret-at-least-32-characters-long" >> "$GITHUB_ENV"
+
+      - name: 登录 GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 启动依赖并执行迁移
+        run: |
+          docker compose -f docker/ghcr/docker-compose.yml up -d mysql redis rustfs
+          docker compose -f docker/ghcr/docker-compose.yml run --rm academy-migrate
+
+      - name: 启动应用并检查健康状态
+        run: |
+          docker compose -f docker/ghcr/docker-compose.yml up -d academy-front academy-py
+          for attempt in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:3000/api/health \
+              && curl -fsS -o /dev/null http://127.0.0.1:8000/api/v1/health; then
+              curl -fsS -o /dev/null http://127.0.0.1:3000/
+              echo "smoke test passed"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "health check failed" >&2
+          docker compose -f docker/ghcr/docker-compose.yml ps
+          docker compose -f docker/ghcr/docker-compose.yml logs --tail=200
+          exit 1
+
+      - name: 清理
+        if: always()
+        run: docker compose -f docker/ghcr/docker-compose.yml down -v
