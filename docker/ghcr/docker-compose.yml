@@ -1,4 +1,4 @@
-# 生产部署编排：只包含三个应用服务，镜像由 GitHub Actions 构建并推送到 GHCR。
+# 生产部署编排：只包含应用服务，镜像由 GitHub Actions 构建并推送，可通过 IMAGE_PREFIX 在 GHCR、国内代理（ghcr.chenby.cn）或国内仓库间切换。
 # MySQL、Redis、RustFS 不在这里创建，通过 .env 里的连接地址使用已有实例。
 # 首次部署复制同目录 .env.example 为 .env，至少设置 IMAGE_TAG、连接地址和密钥。
 # 升级：修改 .env 中的 IMAGE_TAG，然后执行 docker compose pull 与 up -d --remove-orphans。
@@ -49,11 +49,11 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
-  academy-py:
-    image: "${IMAGE_PREFIX:-ghcr.io/bladecore1998/zhaoyaoacademy}/academy-py:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
-    environment:
-      TZ: Asia/Shanghai
-      ACADEMY_ENV: prod
-    ports:
-      - "${PY_PORT:-8000}:8000"
-    restart: unless-stopped
+#  academy-py:
+#    image: "${IMAGE_PREFIX:-ghcr.io/bladecore1998/zhaoyaoacademy}/academy-py:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
+#    environment:
+#      TZ: Asia/Shanghai
+#      ACADEMY_ENV: prod
+#    ports:
+#      - "${PY_PORT:-8000}:8000"
+#    restart: unless-stopped

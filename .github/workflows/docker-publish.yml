@@ -83,7 +83,7 @@ jobs:
         run: echo "IMAGE_NAMESPACE=${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
       # 可选：配置仓库变量 EXTRA_REGISTRY / EXTRA_NAMESPACE 与对应密钥后，
-      # 同一批镜像会额外推送到国内仓库（如腾讯 TCR、阿里云 ACR），服务器从国内拉取更快。
+      # 同一批镜像会额外推送到国内仓库（如腾讯 TCR），服务器从国内拉取更快。
       - name: 生成镜像名称
         id: images
         env:
