@@ -49,11 +49,13 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
-#  academy-py:
-#    image: "${IMAGE_PREFIX:-ghcr.io/bladecore1998/zhaoyaoacademy}/academy-py:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
-#    environment:
-#      TZ: Asia/Shanghai
-#      ACADEMY_ENV: prod
-#    ports:
-#      - "${PY_PORT:-8000}:8000"
-#    restart: unless-stopped
+  # 生产默认不启动 Python；镜像发布的冒烟测试显式启用此 profile。
+  academy-py:
+    profiles: ["python"]
+    image: "${IMAGE_PREFIX:-ghcr.io/bladecore1998/zhaoyaoacademy}/academy-py:${IMAGE_TAG:?请先在 .env 中设置 IMAGE_TAG}"
+    environment:
+      TZ: Asia/Shanghai
+      ACADEMY_ENV: prod
+    ports:
+      - "${PY_PORT:-8000}:8000"
+    restart: unless-stopped

@@ -97,7 +97,7 @@ docker compose -f docker/common/docker-compose.yml down -v
 
 三个镜像推送完成后，工作流会自动运行 `smoke-test` job：在 GitHub 托管的 Ubuntu runner 上
 先用 `docker/common/docker-compose.yml` 启动 MySQL、Redis、RustFS，再拉取刚推送的镜像启动
-`docker/ghcr/docker-compose.yml`，通过 `host.docker.internal` 连接依赖，自动执行迁移并检查
+`docker/ghcr/docker-compose.yml`（显式使用 `--profile python`），通过 `host.docker.internal` 连接依赖，自动执行迁移并检查
 两个应用的健康接口和首页。全部通过即说明镜像可以直接部署。
 
 - 每次推送 `main` 或 `v*` 标签都会执行，不需要本地安装 Docker。
@@ -134,8 +134,17 @@ docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml up 
 `up -d` 会按顺序启动：先执行 `academy-migrate` 并等待数据库就绪，迁移成功退出后
 才开始启动 `academy-front`。迁移失败时前端不会启动，避免新代码跑在旧表结构上。
 
-默认端口：前端 3000、Python 8000 对宿主机开放。用面板的反向代理把域名指向 3000
+默认仅启动前端和迁移服务，前端 3000 端口对宿主机开放。Python 服务按需使用
+`--profile python` 启用，此时 8000 端口对宿主机开放。用面板的反向代理把域名指向 3000
 并配置 HTTPS 即可。
+
+如需同时启动 Python 服务：
+
+```powershell
+docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml --profile python up -d
+```
+
+启用 Python 的部署后续更新、查看日志和停止时也应使用同一 profile。
 
 ### 数据库迁移
 
@@ -158,7 +167,7 @@ docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml pul
 docker compose --env-file docker/ghcr/.env -f docker/ghcr/docker-compose.yml up -d --remove-orphans
 ```
 
-`up -d` 会检测到镜像标签变化并重建三个应用容器，旧版本容器在重建时自动停止并删除；
+`up -d` 会检测到镜像标签变化并重建已启用的应用容器，旧版本容器在重建时自动停止并删除；
 `--remove-orphans` 同时清理已经从编排中删除的旧服务容器。迁移服务会在重建后自动再跑一次。
 
 `IMAGE_TAG` 没有默认值，未填写时 Compose 会直接报错，避免误用移动标签。

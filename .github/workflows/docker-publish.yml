@@ -18,6 +18,7 @@ on:
     paths:
       - "academy-front/**"
       - "academy-py/**"
+      - "docker/ghcr/docker-compose.yml"
       - ".github/workflows/docker-publish.yml"
   workflow_dispatch:
     inputs:
@@ -175,8 +176,8 @@ jobs:
       - name: 启动依赖服务
         run: docker compose -f docker/common/docker-compose.yml up -d
 
-      - name: 启动应用（自动执行迁移）
-        run: docker compose -f docker/ghcr/docker-compose.yml up -d
+      - name: 启动应用和 Python 服务（自动执行迁移）
+        run: docker compose -f docker/ghcr/docker-compose.yml --profile python up -d
 
       - name: 检查健康状态
         run: |
@@ -196,11 +197,11 @@ jobs:
         if: failure()
         run: |
           docker compose -f docker/common/docker-compose.yml ps
-          docker compose -f docker/ghcr/docker-compose.yml ps
-          docker compose -f docker/ghcr/docker-compose.yml logs --tail=200
+          docker compose -f docker/ghcr/docker-compose.yml --profile python ps -a
+          docker compose -f docker/ghcr/docker-compose.yml --profile python logs --tail=200
 
       - name: 清理
         if: always()
         run: |
-          docker compose -f docker/ghcr/docker-compose.yml down -v
+          docker compose -f docker/ghcr/docker-compose.yml --profile python down -v
           docker compose -f docker/common/docker-compose.yml down -v
